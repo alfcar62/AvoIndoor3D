@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mappa 3D Indoor - IIS Amedeo Avogadro</title>
+  <!-- MapLibre GL JS CSS & JS -->
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body, html { width: 100%; height: 100%; overflow: hidden; }
+    #map { width: 100%; height: 100%; }
+
+    /* Pannello di controllo superiore sinistro (Ricerca e Legenda) */
+    .control-panel {
+      position: absolute;
+      top: 16px;
+      left: 16px;
+      width: 320px;
+      max-width: calc(100vw - 32px);
+      background: rgba(255, 255, 255, 0.96);
+      border-radius: 12px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.15);
+      padding: 16px;
+      z-index: 10;
+      backdrop-filter: blur(6px);
+    }
+    .control-panel h1 { font-size: 16px; color: #1e293b; margin-bottom: 2px; }
+    .control-panel p { font-size: 12px; color: #64748b; margin-bottom: 12px; }
+
+    /* Barra di ricerca */
+    .search-box { position: relative; margin-bottom: 12px; }
+    .search-box input {
+      width: 100%;
+      padding: 9px 12px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 13px;
+      outline: none;
+    }
+    .search-box input:focus { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,0.1); }
+    .search-results {
+      position: absolute;
+      top: 100%;
+      left: 0;
+      right: 0;
+      background: white;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      max-height: 240px;
+      overflow-y: auto;
+      box-shadow: 0 10px 15px -3px rgba(0,0,0,0.15);
+      display: none;
+      margin-top: 4px;
+      z-index: 20;
+    }
+    .search-item {
+      padding: 8px 12px;
+      font-size: 13px;
+      cursor: pointer;
+      border-bottom: 1px solid #f1f5f9;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .search-item:hover { background: #eff6ff; }
+    .search-item span.room-title {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .search-item span.badge {
+      background: #e2e8f0;
+      color: #334155;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+
+    /* Legenda */
+    .legend { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font-size: 11px; color: #475569; }
+    .legend-item { display: flex; align-items: center; gap: 6px; }
+    .swatch { width: 12px; height: 12px; border-radius: 3px; flex-shrink: 0; }
+
+    /* Selettore Piani a destra */
+    .floor-switcher {
+      position: absolute;
+      right: 16px;
+      bottom: 32px;
+      background: rgba(255, 255, 255, 0.96);
+      border-radius: 12px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.15);
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      z-index: 10;
+    }
+    .floor-btn {
+      border: none;
+      background: #f1f5f9;
+      color: #334155;
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+      text-align: center;
+    }
+    .floor-btn:hover { background: #e2e8f0; }
+    .floor-btn.active { background: #2563eb; color: white; }
+    .floor-btn.mode-3d { background: #0f172a; color: white; }
+    .floor-btn.mode-3d.active { background: #d97706; }
+
+    /* Pulsante Tour 3D */
+    .tour-btn {
+      background: #7c3aed;
+      color: white;
+    }
+    .tour-btn:hover { background: #6d28d9; }
+    .tour-btn.playing { background: #dc2626; }
+    .tour-btn.playing:hover { background: #b91c1c; }
+
+    /* Pulsante Satellite */
+    .sat-btn {
+      background: #0f766e;
+      color: white;
+      margin-bottom: 4px;
+    }
+    .sat-btn:hover { background: #115e59; }
+    .sat-btn.active { background: #059669; }
+
+    /* Banner didascalia durante il Tour 3D */
+    .tour-caption {
+      position: absolute;
+      bottom: 32px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.9);
+      color: #f8fafc;
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.25);
+      z-index: 15;
+      display: none;
+      white-space: nowrap;
+      backdrop-filter: blur(6px);
+      border: 1px solid rgba(255,255,255,0.15);
+    }
+
+    /* Personalizzazione Popup MapLibre */
+    .maplibregl-popup-content {
+      border-radius: 12px !important;
+      padding: 14px !important;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.18) !important;
+    }
+    .maplibregl-popup-close-button {
+      font-size: 18px;
+      padding: 4px 8px;
+      color: #64748b;
+    }
+  </style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<!-- Didascalia tappa attiva durante il Tour 3D -->
+<div class="tour-caption" id="tourCaption"></div>
+
+<!-- Pannello Sinistro: Ricerca e Legenda -->
+<div class="control-panel">
+  <h1>IIS Amedeo Avogadro</h1>
+  <p>Mappa Indoor 3D &bull; Torino</p>
+
+  <div class="search-box">
+    <input type="text" id="searchInput" placeholder="Cerca aula, lab o scrivi 'foto'..." autocomplete="off" />
+    <div class="search-results" id="searchResults"></div>
+  </div>
+
+  <div class="legend">
+    <div class="legend-item"><div class="swatch" style="background:#fbbf24"></div>Aule didattiche</div>
+    <div class="legend-item"><div class="swatch" style="background:#38bdf8"></div>Laboratori / Officine</div>
+    <div class="legend-item"><div class="swatch" style="background:#34d399"></div>Mensa / Bar / Sport</div>
+    <div class="legend-item"><div class="swatch" style="background:#c084fc"></div>Uffici / Segreteria</div>
+    <div class="legend-item"><div class="swatch" style="background:#94a3b8"></div>Servizi / Scale / Altro</div>
+    <div class="legend-item"><div class="swatch" style="background:#ef4444"></div>Stanza selezionata</div>
+  </div>
+</div>
+
+<!-- Pannello Destro: Selettore Piani, Tour 3D e Satellite -->
+<div class="floor-switcher" id="floorSwitcher">
+  <button class="floor-btn mode-3d" data-floor="ALL">Edificio 3D</button>
+  <button class="floor-btn tour-btn" id="tourBtn" type="button">🎬 Tour 3D: Avvia</button>
+  <button class="floor-btn sat-btn" id="satBtn" type="button">🛰️ Satellite: OFF</button>
+  <button class="floor-btn" data-floor="4">Piano 4</button>
+  <button class="floor-btn" data-floor="3">Piano 3</button>
+  <button class="floor-btn" data-floor="2">Piano 2</button>
+  <button class="floor-btn active" data-floor="1">Piano 1</button>
+  <button class="floor-btn" data-floor="0">Piano Terra</button>
+  <button class="floor-btn" data-floor="-1">Seminterrato</button>
+</div>
+
+<script>
+  // NOME DEL FILE GEOJSON (se usato come file esterno nella stessa cartella)
+  const GEOJSON_FILE = './avogadro_indoor.geojson';
+
+  let allRoomsIndex = [];
+  let currentFloor = '1';
+  let selectedRoomId = null;
+  let activePopup = null;
+
+  // Inizializzazione mappa centrata sull'IIS Avogadro di Torino
+  const map = new maplibregl.Map({
+    container: 'map',
+    style: 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json',
+    center: [7.69255, 45.07055],
+    zoom: 18.2,
+    pitch: 50,
+    bearing: -20
+  });
+
+  // Controlli di navigazione e Schermo Intero in alto a destra
+  map.addControl(new maplibregl.NavigationControl(), 'top-right');
+  map.addControl(new maplibregl.FullscreenControl(), 'top-right');
+
+  // Calcola il centroide approssimativo di un poligono
+  function getPolygonCenter(geometry) {
+    let coords = [];
+    if (geometry.type === 'Polygon') coords = geometry.coordinates[0];
+    else if (geometry.type === 'MultiPolygon') coords = geometry.coordinates[0][0];
+    else if (geometry.type === 'Point') return geometry.coordinates;
+    if (!coords.length) return [7.69255, 45.07055];
+
+    let x = 0, y = 0;
+    coords.forEach(pt => { x += pt[0]; y += pt[1]; });
+    return [x / coords.length, y / coords.length];
+  }
+
+  // Converte il tag OSM 'image' o 'wikimedia_commons' in un URL diretto visualizzabile
+  function getWikimediaImageUrl(props) {
+    const raw = props.image || props.wikimedia_commons || '';
+    if (!raw) return null;
+
+    // Estrae il nome del file dopo "File:"
+    const match = raw.match(/File:([^#?]+)/i);
+    if (match && match[1]) {
+      const fileName = decodeURIComponent(match[1].trim());
+      return {
+        thumbUrl: `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(fileName)}?width=600`,
+        pageUrl: raw.startsWith('http') ? raw : `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(fileName)}`
+      };
+    }
+
+    // Se è già un URL diretto a un'immagine esterna
+    if (raw.startsWith('http')) {
+      return { thumbUrl: raw, pageUrl: raw };
+    }
+    return null;
+  }
+
+  // Costruisce e apre il popup di una stanza (usato sia al click che dalla ricerca)
+  function openRoomPopup(props, lngLat) {
+    if (activePopup) activePopup.remove();
+
+    const nome = props.name || props.description || 'Ambiente senza nome';
+    const piano = props.level !== undefined ? `Piano ${props.level}` : 'Piano non indicato';
+    const capienza = props.capacity ? `<strong>Capienza:</strong> ${props.capacity} posti<br>` : '';
+    const accessibile = props.wheelchair === 'yes' ? '<span style="color:#0284c7; font-size:12px;">♿ Accessibile in sedia a rotelle</span><br>' : '';
+    const note = (props.description && props.description !== nome)
+      ? `<span style="color:#475569; font-size:12px; font-style:italic;">${props.description}</span><br>`
+      : '';
+
+    const imgData = getWikimediaImageUrl(props);
+    const imgHtml = imgData ? `
+      <div style="margin-top:8px;">
+        <a href="${imgData.pageUrl}" target="_blank" rel="noopener" title="Clicca per ingrandire su Wikimedia Commons">
+          <img src="${imgData.thumbUrl}" 
+               alt="${nome}" 
+               onerror="this.parentElement.parentElement.style.display='none'"
+               style="width:100%; max-height:170px; object-fit:cover; border-radius:8px; border:1px solid #e2e8f0; display:block; background:#f8fafc;" />
+        </a>
+        <div style="font-size:10px; color:#94a3b8; text-align:right; margin-top:3px;">Foto: Wikimedia Commons (clicca per ingrandire)</div>
+      </div>
+    ` : '';
+
+    activePopup = new maplibregl.Popup({ offset: 15, maxWidth: '290px' })
+      .setLngLat(lngLat)
+      .setHTML(`
+        <div style="font-size:13px; line-height:1.4; min-width:210px;">
+          <strong style="font-size:14px; color:#0f172a;">${nome}</strong><br>
+          <span style="color:#64748b; font-size:12px;">${piano}</span><br>
+          ${capienza}
+          ${note}
+          ${accessibile}
+          ${imgHtml}
+        </div>
+      `)
+      .addTo(map);
+  }
+
+  // Aggiorna la colorazione evidenziando l'eventuale stanza selezionata
+  function updateRoomColors() {
+    map.setPaintProperty('rooms-3d', 'fill-extrusion-color', [
+      'case',
+      ['==', ['get', '_uid'], selectedRoomId ?? -1], '#ef4444', // Rosso se selezionata
+      [
+        'match', ['get', '_category'],
+        'classroom', '#fbbf24',
+        'lab', '#38bdf8',
+        'common', '#34d399',
+        'office', '#c084fc',
+        '#cbd5e1'
+      ]
+    ]);
+  }
+
+  // Pre-elaborazione del GeoJSON
+  function preprocessGeoJSON(rawData) {
+    rawData.features.forEach((f, idx) => {
+      const p = f.properties || {};
+      p._uid = idx; // ID univoco interno per evidenziare la stanza
+
+      // Se manca 'name' ma c'è 'description' (es. "Corridoio bar"), usalo come nome
+      if (!p.name && p.description) {
+        p.name = p.description;
+      }
+
+      // Chiude automaticamente eventuali LineString indoor=room/area/corridor in Polygon
+      if ((p.indoor === 'room' || p.indoor === 'area' || p.indoor === 'corridor') &&
+          f.geometry && f.geometry.type === 'LineString' && f.geometry.coordinates.length >= 3) {
+        const ring = [...f.geometry.coordinates];
+        const first = ring[0];
+        const last = ring[ring.length - 1];
+        if (first[0] !== last[0] || first[1] !== last[1]) {
+          ring.push([...first]);
+        }
+        f.geometry = { type: 'Polygon', coordinates: [ring] };
+      }
+
+      const name = (p.name || '').toLowerCase();
+      const rawLevel = String(p.level ?? '0');
+
+      // 1. Normalizzazione dei piani supportati (supporta sia '-' sia ';')
+      let levelsArray = [];
+      let baseLevelNum = 0;
+      let spanFloors = 1;
+
+      if (rawLevel.includes(';') || rawLevel.includes('-')) {
+        const sep = rawLevel.includes(';') ? ';' : '-';
+        const parts = rawLevel.split(sep).map(Number);
+        if (!isNaN(parts[0]) && !isNaN(parts[1])) {
+          baseLevelNum = Math.min(parts[0], parts[1]);
+          spanFloors = Math.abs(parts[1] - parts[0]) + 1;
+          for (let l = baseLevelNum; l < baseLevelNum + spanFloors; l++) levelsArray.push(String(l));
+        }
+      } else {
+        baseLevelNum = parseFloat(rawLevel) || 0;
+        levelsArray = [rawLevel];
+      }
+
+      p._levelsStr = ',' + levelsArray.join(',') + ',';
+      p._baseZ = baseLevelNum * 4;
+      p._heightZ = p._baseZ + (spanFloors * 4) - 0.8;
+
+      // 2. Classificazione automatica per colore
+      if (name.includes('ufficio') || name.includes('presidenza') || name.includes('segreteria') || name.includes('insegnanti') || name.includes('docenti') || name.includes('centralino') || p.room === 'office') {
+        p._category = 'office';
+      } else if (name.includes('laboratorio') || name.includes('officina') || name.includes('reparto') || name.includes('sala prova') || name.includes('macchine') || name.includes('ciclofficina')) {
+        p._category = 'lab';
+      } else if (
+        name.includes('aula magna') ||
+        name.includes('palestra') ||
+        name.includes('mensa') ||
+        name.includes('cucina') ||
+        name.includes('refettorio') ||
+        name.includes('bar') ||
+        name.includes('biblioteca') ||
+        p.room === 'kitchen' ||
+        p.amenity === 'canteen' ||
+        p.amenity === 'cafe'
+      ) {
+        p._category = 'common';
+      } else if (name.includes('aula') || /^\d+\/\d+/.test(name)) {
+        p._category = 'classroom';
+      } else {
+        p._category = 'other';
+      }
+
+      // 3. Popolamento indice di ricerca (include anche corridoi con nome/descrizione)
+      if (p.name && (f.geometry.type === 'Polygon' || f.geometry.type === 'MultiPolygon')) {
+        const hasPhoto = Boolean(p.image || p.wikimedia_commons);
+        allRoomsIndex.push({
+          uid: idx,
+          name: p.name,
+          level: levelsArray[0] || '0',
+          hasPhoto: hasPhoto,
+          props: p,
+          center: getPolygonCenter(f.geometry)
+        });
+      }
+    });
+
+    allRoomsIndex.sort((a, b) => a.name.localeCompare(b.name));
+    return rawData;
+  }
+
+  map.on('load', async () => {
+    try {
+      const response = await fetch(GEOJSON_FILE);
+      const rawGeojson = await response.json();
+
+      const processedGeojson = preprocessGeoJSON(rawGeojson);
+
+      map.addSource('avogadro', {
+        type: 'geojson',
+        data: processedGeojson
+      });
+
+      // Layer 1: Base perimetrale del piano
+      map.addLayer({
+        id: 'floor-base',
+        type: 'fill',
+        source: 'avogadro',
+        filter: ['==', ['get', 'indoor'], 'level'],
+        paint: {
+          'fill-color': '#e2e8f0',
+          'fill-opacity': 0.5
+        }
+      });
+
+      // Sorgente e Layer Satellitare (Esri World Imagery - posizionato sotto floor-base)
+      map.addSource('satellite-src', {
+        type: 'raster',
+        tiles: [
+          'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+        ],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: 'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics'
+      });
+
+      map.addLayer({
+        id: 'satellite-layer',
+        type: 'raster',
+        source: 'satellite-src',
+        layout: { visibility: 'none' },
+        paint: { 'raster-opacity': 0.92 }
+      }, 'floor-base');
+
+      // Layer 2: Volumi 3D delle stanze, aree e corridoi
+      map.addLayer({
+        id: 'rooms-3d',
+        type: 'fill-extrusion',
+        source: 'avogadro',
+        filter: ['any', ['==', ['get', 'indoor'], 'room'], ['==', ['get', 'indoor'], 'area'], ['==', ['get', 'indoor'], 'corridor']],
+        paint: {
+          'fill-extrusion-color': '#cbd5e1',
+          'fill-extrusion-base': 0,
+          'fill-extrusion-height': [
+            'case',
+            ['==', ['get', 'indoor'], 'corridor'], 0.25,
+            ['==', ['get', 'indoor'], 'area'], 0.45,
+            ['==', ['get', '_category'], 'common'], 2.86,
+            2.8
+          ],
+          'fill-extrusion-opacity': 0.88
+        }
+      });
+
+      updateRoomColors();
+
+      // Layer 3: Etichette 3D galleggianti (include stanze, aree e corridoi con nome)
+      map.addLayer({
+        id: 'rooms-labels',
+        type: 'symbol',
+        source: 'avogadro',
+        filter: ['all', ['any', ['==', ['get', 'indoor'], 'room'], ['==', ['get', 'indoor'], 'area'], ['==', ['get', 'indoor'], 'corridor']], ['has', 'name']],
+        minzoom: 17.5,
+        layout: {
+          'text-field': [
+            'step', ['zoom'],
+            ['get', 'name'],
+            19.2, [
+              'case',
+              ['has', 'capacity'],
+              ['concat', ['get', 'name'], '\n(', ['get', 'capacity'], ' posti)'],
+              ['get', 'name']
+            ]
+          ],
+          'text-size': ['interpolate', ['linear'], ['zoom'], 17.5, 10, 20.5, 13],
+          'text-allow-overlap': false,
+          'text-max-width': 9
+        },
+        paint: {
+          'text-color': '#0f172a',
+          'text-halo-color': '#ffffff',
+          'text-halo-width': 1.8
+        }
+      });
+
+      // Avvia sul Piano 1
+      setFloor('1');
+
+    } catch (err) {
+      alert("Errore nel caricamento di 'avogadro_indoor.geojson'. Assicurati che il file sia nella stessa cartella di index.html e di aprirlo tramite un server locale o online.");
+      console.error(err);
+    }
+  });
+
+  // Cambio piano / Vista 3D completa
+  function setFloor(floor) {
+    currentFloor = floor;
+
+    document.querySelectorAll('.floor-btn[data-floor]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.floor === floor);
+    });
+
+    if (floor === 'ALL') {
+      map.setFilter('floor-base', ['==', ['get', 'indoor'], 'level']);
+      map.setFilter('rooms-3d', ['any', ['==', ['get', 'indoor'], 'room'], ['==', ['get', 'indoor'], 'area']]);
+      map.setLayoutProperty('rooms-labels', 'visibility', 'none');
+
+      map.setPaintProperty('rooms-3d', 'fill-extrusion-base', ['get', '_baseZ']);
+      map.setPaintProperty('rooms-3d', 'fill-extrusion-height', ['get', '_heightZ']);
+      map.setPaintProperty('rooms-3d', 'fill-extrusion-opacity', 0.65);
+      map.easeTo({ pitch: 60, zoom: 17.8, duration: 600 });
+
+    } else {
+      const levelToken = `,${floor},`;
+      const levelFilter = ['in', levelToken, ['get', '_levelsStr']];
+
+      map.setFilter('floor-base', ['all', ['==', ['get', 'indoor'], 'level'], levelFilter]);
+      map.setFilter('rooms-3d', [
+        'all',
+        ['any', ['==', ['get', 'indoor'], 'room'], ['==', ['get', 'indoor'], 'area'], ['==', ['get', 'indoor'], 'corridor']],
+        levelFilter
+      ]);
+      map.setFilter('rooms-labels', [
+        'all',
+        ['any', ['==', ['get', 'indoor'], 'room'], ['==', ['get', 'indoor'], 'area'], ['==', ['get', 'indoor'], 'corridor']],
+        ['has', 'name'],
+        levelFilter
+      ]);
+
+      map.setLayoutProperty('rooms-labels', 'visibility', 'visible');
+      map.setPaintProperty('rooms-3d', 'fill-extrusion-base', 0);
+      map.setPaintProperty('rooms-3d', 'fill-extrusion-height', [
+        'case',
+        ['==', ['get', 'indoor'], 'corridor'], 0.25,
+        ['==', ['get', 'indoor'], 'area'], 0.45,
+        ['==', ['get', '_category'], 'common'], 2.86,
+        2.8
+      ]);
+      map.setPaintProperty('rooms-3d', 'fill-extrusion-opacity', 0.88);
+    }
+  }
+
+  // Click sui pulsanti dei piani
+  document.getElementById('floorSwitcher').addEventListener('click', (e) => {
+    if (e.target.dataset.floor) {
+      if (isTourPlaying) stopTour();
+      if (activePopup) activePopup.remove();
+      setFloor(e.target.dataset.floor);
+    }
+  });
+
+  // ==========================================
+  // VISTA SATELLITARE ON/OFF
+  // ==========================================
+  let isSatelliteOn = false;
+  const satBtn = document.getElementById('satBtn');
+
+  satBtn.addEventListener('click', () => {
+    isSatelliteOn = !isSatelliteOn;
+    satBtn.textContent = isSatelliteOn ? '🛰️ Satellite: ON' : '🛰️ Satellite: OFF';
+    satBtn.classList.toggle('active', isSatelliteOn);
+
+    if (map.getLayer('satellite-layer')) {
+      map.setLayoutProperty('satellite-layer', 'visibility', isSatelliteOn ? 'visible' : 'none');
+    }
+  });
+
+  // ==========================================
+  // TOUR VIRTUALE 3D ANIMATO
+  // ==========================================
+  const TOUR_STOPS = [
+    {
+      title: '1/5 • Panoramica Edificio 3D Completo',
+      floor: 'ALL',
+      camera: { center: [7.69255, 45.07055], zoom: 17.7, pitch: 62, bearing: -35, duration: 3000 }
+    },
+    {
+      title: '2/5 • Piano Terra: Ingresso Principale e Officine',
+      floor: '0',
+      camera: { center: [7.69244, 45.07028], zoom: 19.2, pitch: 55, bearing: 15, duration: 3500 }
+    },
+    {
+      title: '3/5 • Piano 1: Mensa, Bar e Laboratori',
+      floor: '1',
+      camera: { center: [7.69232, 45.07074], zoom: 19.3, pitch: 50, bearing: 65, duration: 3500 }
+    },
+    {
+      title: '4/5 • Piano 2: Ala Nord e Aule Didattiche',
+      floor: '2',
+      camera: { center: [7.69275, 45.07085], zoom: 19.3, pitch: 50, bearing: 140, duration: 3500 }
+    },
+    {
+      title: '5/5 • Vista d\'insieme dal Cortile Interno',
+      floor: 'ALL',
+      camera: { center: [7.69262, 45.07068], zoom: 18.0, pitch: 64, bearing: -110, duration: 4000 }
+    }
+  ];
+
+  let isTourPlaying = false;
+  let tourTimer = null;
+  let currentStopIdx = 0;
+
+  const tourBtn = document.getElementById('tourBtn');
+  const tourCaption = document.getElementById('tourCaption');
+
+  function runNextTourStep() {
+    if (!isTourPlaying) return;
+
+    const stop = TOUR_STOPS[currentStopIdx];
+    setFloor(stop.floor);
+
+    tourCaption.textContent = stop.title;
+    tourCaption.style.display = 'block';
+
+    map.flyTo({
+      ...stop.camera,
+      essential: true
+    });
+
+    currentStopIdx = (currentStopIdx + 1) % TOUR_STOPS.length;
+    tourTimer = setTimeout(runNextTourStep, stop.camera.duration + 1800);
+  }
+
+  function stopTour() {
+    isTourPlaying = false;
+    tourBtn.textContent = '🎬 Tour 3D: Avvia';
+    tourBtn.classList.remove('playing');
+    tourCaption.style.display = 'none';
+    clearTimeout(tourTimer);
+    map.stop();
+  }
+
+  tourBtn.addEventListener('click', () => {
+    if (isTourPlaying) {
+      stopTour();
+    } else {
+      if (activePopup) activePopup.remove();
+      isTourPlaying = true;
+      tourBtn.textContent = '⏹️ Ferma Tour';
+      tourBtn.classList.add('playing');
+      currentStopIdx = 0;
+      runNextTourStep();
+    }
+  });
+
+  // Ferma il tour se l'utente interagisce manualmente con la mappa
+  map.on('dragstart', () => {
+    if (isTourPlaying) stopTour();
+  });
+
+  // Click su una stanza, area o corridoio con nome sulla mappa
+  map.on('click', 'rooms-3d', (e) => {
+    const p = e.features[0].properties;
+    if (p.indoor === 'corridor' && !p.name) return;
+
+    selectedRoomId = p._uid;
+    updateRoomColors();
+    openRoomPopup(p, e.lngLat);
+  });
+
+  map.on('mouseenter', 'rooms-3d', () => map.getCanvas().style.cursor = 'pointer');
+  map.on('mouseleave', 'rooms-3d', () => map.getCanvas().style.cursor = '');
+
+  // Gestione Barra di Ricerca
+  const searchInput = document.getElementById('searchInput');
+  const searchResults = document.getElementById('searchResults');
+
+  searchInput.addEventListener('input', (e) => {
+    const query = e.target.value.trim().toLowerCase();
+    searchResults.innerHTML = '';
+
+    if (query.length < 1) {
+      searchResults.style.display = 'none';
+      return;
+    }
+
+    // Permette di cercare per nome oppure digitando "foto" per filtrare le stanze fotografate
+    const matches = allRoomsIndex.filter(r => {
+      if (query === 'foto' || query === '📷') return r.hasPhoto;
+      return r.name.toLowerCase().includes(query);
+    }).slice(0, 20);
+
+    if (!matches.length) {
+      searchResults.style.display = 'none';
+      return;
+    }
+
+    matches.forEach(room => {
+      const div = document.createElement('div');
+      div.className = 'search-item';
+      const photoBadge = room.hasPhoto ? '📷 ' : '';
+      div.innerHTML = `
+        <span class="room-title" title="${room.name}">${photoBadge}${room.name}</span>
+        <span class="badge">Piano ${room.level}</span>
+      `;
+      div.addEventListener('click', () => {
+        if (isTourPlaying) stopTour();
+        setFloor(room.level);
+        selectedRoomId = room.uid;
+        updateRoomColors();
+
+        map.flyTo({ center: room.center, zoom: 19.6, pitch: 45, duration: 900 });
+        openRoomPopup(room.props, room.center);
+
+        searchResults.style.display = 'none';
+        searchInput.value = room.name;
+      });
+      searchResults.appendChild(div);
+    });
+
+    searchResults.style.display = 'block';
+  });
+
+  // Chiude i risultati di ricerca cliccando fuori
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.search-box')) {
+      searchResults.style.display = 'none';
+    }
+  });
+</script>
+</body>
+</html>
